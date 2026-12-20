@@ -1,0 +1,486 @@
+---
+title: "Web Scraping with Python"
+subtitle: "Introduction to Data Science | Fall 2026"
+author: "Cristian Distefano"
+bibliography: references.bib
+nocite: |
+  @yan2026introduction
+  @posit2026quarto
+format:
+  revealjs:
+    width: 1280
+    height: 720
+    fig-format: svg
+    slide-number: true
+    preview-links: auto
+jupyter: python3
+---
+
+
+## About Me
+
+- I'm a senior at UConn studying Computer Science and
+  Statistical Data Science.
+- I'm interested in machine learning, artificial intelligence,
+  and using data to solve practical problems.
+- I've worked on projects involving data collection, cleaning,
+  analysis, and visualization.
+
+**Why web scraping?**
+
+It provides another way to collect data that we can explore
+and analyze using Python.
+
+## What if the data are only on a webpage?
+
+Suppose we want to compare book prices across an online catalog.
+
+- We can see the titles and prices in our browser.
+- The information is not provided as a downloadable dataset.
+- Copying each value manually would be slow and error-prone.
+
+**Can Python collect this information automatically?**
+
+## What is web scraping?
+
+Web scraping is the process of extracting information from webpages
+and converting it into data that can be stored or analyzed.
+
+- **Input:** A webpage containing information we want.
+- **Process:** Request the page and extract relevant elements.
+- **Output:** Structured data, such as a pandas DataFrame
+  [@mckinney2010data].
+
+## Scraping versus APIs
+
+| Web scraping | API |
+|---|---|
+| Extracts information from webpages | Requests structured data |
+| Often requires parsing HTML | Often returns JSON |
+| Can break when page layouts change | Uses a documented interface |
+
+**When a suitable API is available, it is usually the better choice.**
+
+
+## A small HTML example
+
+Webpages are built from HTML elements that describe their content.
+
+```{.html}
+<article class="book">
+  <h3>Example Book</h3>
+  <p class="price">£19.99</p>
+</article>
+```
+
+- **Tags** (`article`, `h3`, `p`) describe elements.
+- **Classes** (`book`, `price`) help identify specific elements.
+- **Text** contains the information we want to extract.
+
+## The scraping workflow
+
+1. **Request:** Download the webpage's HTML.
+2. **Parse:** Turn the HTML into a searchable structure.
+3. **Extract:** Locate elements and collect their values.
+4. **Organize:** Store the results in a pandas DataFrame.
+
+**Goal:** Turn information on a webpage into structured data.
+
+
+## Books to Scrape
+
+We will use [Books to Scrape](https://books.toscrape.com/), a
+demonstration website designed for practicing web scraping
+[@scrapinghub2016books].
+
+Our goal is to collect information about books from its catalog:
+
+- **Title:** Name of the book.
+- **Price:** Listed price in British pounds.
+- **Rating:** Star rating shown on the webpage.
+- **Availability:** Whether the book is listed as in stock.
+
+We will organize these values into a pandas DataFrame.
+
+
+## Request the page
+
+We use `requests.get()` to download HTML
+[@requestscontributors2026requests].
+
+```{python}
+#| echo: true
+import requests
+
+def get_page(url):
+    page = requests.get(url, timeout=10, allow_redirects=False)
+    page.raise_for_status()
+    if page.status_code != 200:
+        raise ValueError(f"Unexpected status {page.status_code}")
+    return page
+
+response = get_page("https://books.toscrape.com/")
+print("HTTP status:", response.status_code)
+```
+
+- `timeout=10` limits how long a socket can remain inactive.
+- `raise_for_status()` flags HTTP errors. We also reject redirects.
+
+## Parse the HTML
+
+Now we need a way to find specific elements in the HTML.
+
+```{python}
+#| echo: true
+from bs4 import BeautifulSoup
+
+def parse_page(response):
+    return BeautifulSoup(response.content, "html.parser")
+
+soup = parse_page(response)
+print("Page title:", soup.title.get_text(strip=True))
+```
+
+- `response.content` gives BeautifulSoup the downloaded bytes.
+- BeautifulSoup can read the encoding declared in the HTML.
+- `"html.parser"` turns the HTML into a searchable tree.
+- `soup.title` finds the page's `<title>` element.
+
+
+## Understanding CSS selectors
+
+CSS selectors help BeautifulSoup find HTML elements
+[@richardson2026beautifulsoup].
+
+| Selector | What it finds |
+|---|---|
+| `article.product_pod` | An article with class `product_pod` |
+| `h3 a[title]` | A link with a `title` attribute inside an `h3` |
+| `.price_color` | An element with class `price_color` |
+| `p.star-rating` | A paragraph with class `star-rating` |
+
+- `select_one()` returns the first matching element.
+- `select()` returns all matching elements.
+
+
+## Extract one book
+
+Check for the title and price before reading them.
+
+```{python}
+#| echo: true
+def title_and_price(book):
+    link = book.select_one("h3 a[title]")
+    price_tag = book.select_one(".price_color")
+    assert link is not None and price_tag is not None
+    return link["title"], price_tag.get_text(strip=True)
+
+book = soup.select_one("article.product_pod")
+assert book is not None
+title, price = title_and_price(book)
+print(f"{title}: {price}")
+```
+
+- `["title"]` retrieves the full title from an HTML attribute.
+- `get_text(strip=True)` extracts visible text without extra whitespace.
+
+
+## Extract rating and availability
+
+The book listing also contains a star rating and stock status.
+
+```{python}
+#| echo: true
+rating_tag = book.select_one("p.star-rating")
+stock_tag = book.select_one(".availability")
+
+assert rating_tag is not None and stock_tag is not None
+
+rating = rating_tag["class"][-1]
+availability = stock_tag.get_text(strip=True)
+
+print("Rating:", rating)
+print("Availability:", availability)
+```
+
+- The rating is stored in an HTML class, such as `Three`.
+- The stock status is extracted from the visible text.
+
+
+## Extract all books
+
+`select()` returns all matching elements instead of just the first.
+
+```{python}
+#| echo: true
+books = soup.select("article.product_pod")
+
+print("Books found:", len(books))
+
+for book in books[:3]:
+    title, price = title_and_price(book)
+    print(f"{title}: {price}")
+```
+
+We found **20 books** and displayed the first three.
+
+
+## Collect book information
+
+We can collect titles and prices for every book.
+
+```{python}
+#| echo: true
+def collect_books(books):
+    records = []
+    for book in books:
+        title, price = title_and_price(book)
+        records.append({
+            "title": title,
+            "price_text": price,
+        })
+    return records
+
+records = collect_books(books)
+```
+
+Each book becomes a dictionary in the `records` list.
+
+
+## Convert prices to numbers
+
+Scraped prices are strings, so we need to clean them before analysis.
+
+```{python}
+#| echo: true
+price_text = records[0]["price_text"]
+price_gbp = float(price_text.replace("£", ""))
+
+print("Original:", repr(price_text))
+print("Converted:", price_gbp)
+print("Data type:", type(price_gbp).__name__)
+```
+
+- `replace("£", "")` removes the currency symbol.
+- `float()` converts the remaining text to a number.
+- The result can now be used in calculations and plots.
+
+
+## Add rating and availability
+
+We can add the remaining fields to each book's record.
+
+```{python}
+#| echo: true
+def add_details(books, records):
+    for book, record in zip(books, records, strict=True):
+        rating_tag = book.select_one("p.star-rating")
+        stock_tag = book.select_one(".availability")
+        assert rating_tag is not None and stock_tag is not None
+
+        record["rating"] = rating_tag["class"][-1]
+        record["availability"] = stock_tag.get_text(strip=True)
+
+add_details(books, records)
+```
+
+`zip()` pairs each listing with its record in the original order.
+With `strict=True`, unequal list lengths raise an error.
+
+
+## Clean and check the records
+
+Convert each price string to a numeric value.
+
+```{python}
+#| echo: true
+def clean_prices(records):
+    for record in records:
+        price_text = record.pop("price_text")
+        record["price_gbp"] = float(price_text.replace("£", ""))
+
+clean_prices(records)
+assert len(books) == len(records) == 20
+assert all(len(record) == 4 for record in records)
+
+print("Records:", len(records))
+print("Fields:", list(records[0]))
+```
+
+The first page gives us 20 records with four fields each.
+
+
+## Build a DataFrame
+
+Now we can turn our list of dictionaries into a pandas DataFrame
+[@pandasdevelopmentteam2026pandas].
+
+```{python}
+#| echo: true
+import pandas as pd
+
+df = pd.DataFrame(records)
+
+print("Shape:", df.shape)
+```
+
+Each dictionary becomes a row, and each field becomes a column.
+
+## Explore the scraped data
+
+Our webpage is now a table with 20 rows and four columns.
+
+```{python}
+#| echo: true
+df[["title", "price_gbp", "rating", "availability"]].head(3)
+```
+
+- `price_gbp` is numeric and ready for analysis.
+- `rating` and `availability` are categorical variables.
+- Each row represents one book from the catalog.
+
+
+## Create a histogram
+
+We can plot the distribution of prices with Matplotlib
+[@hunter2007matplotlib].
+
+```{python}
+#| echo: true
+#| output: false
+import matplotlib.pyplot as plt
+
+fig, ax = plt.subplots(figsize=(7, 2.6))
+ax.hist(df["price_gbp"], bins=6, edgecolor="black")
+ax.set(
+    xlabel="Book price (£)",
+    ylabel="Number of books"
+)
+```
+
+- `ax.hist()` groups prices into bins and counts the books.
+- `bins=6` divides the observed price range into six intervals.
+- Axis labels explain what the values represent.
+
+
+## Visualize the book prices
+
+```{python}
+#| label: fig-book-prices
+#| echo: false
+#| fig-cap: "Prices of 20 books from the first catalog page"
+#| fig-alt: "Histogram of 20 demonstration book prices in pounds."
+#| fig-align: center
+#| out-width: "75%"
+import matplotlib.pyplot as plt
+
+fig, ax = plt.subplots(figsize=(7, 2.6))
+ax.hist(df["price_gbp"], bins=6, edgecolor="black")
+ax.set(
+    xlabel="Book price (£)",
+    ylabel="Number of books"
+)
+plt.show()
+```
+
+@fig-book-prices shows eight books in the highest price interval and four in
+the lowest.
+
+These are demonstration prices, not representative market data.
+
+## What about multiple pages?
+
+With pagination, we follow links until there is no next page.
+
+```{python}
+#| echo: true
+from time import sleep
+from urllib.parse import urldefrag, urljoin, urlsplit
+
+def next_url(response, soup):
+    link = soup.select_one("li.next a[href]")
+    if link is None:
+        return None
+    url = urljoin(response.url, link["href"])
+    parts = urlsplit(url)
+    if parts.scheme != "https" or parts.netloc != "books.toscrape.com":
+        raise ValueError("Unexpected catalog link")
+    return urldefrag(url).url
+
+print(next_url(response, soup))
+```
+
+`urljoin()` resolves a relative link against the current page.
+
+## Follow each new link once
+
+```{python}
+#| echo: true
+def collect_catalog(response, soup, records):
+    all_records = [row.copy() for row in records]
+    seen = {response.url}
+    while url := next_url(response, soup):
+        if url in seen:
+            raise ValueError("Repeated catalog page")
+        seen.add(url)
+        sleep(1)
+        response = get_page(url)
+        soup = parse_page(response)
+        books = soup.select("article.product_pod")
+        rows = collect_books(books)
+        add_details(books, rows)
+        clean_prices(rows)
+        all_records.extend(rows)
+    return all_records
+```
+
+Call `collect_catalog(response, soup, records)` for all pages.
+The plot still uses only the first 20 books.
+
+
+## When scraping becomes difficult
+
+Web scraping can be fragile because websites change over time.
+
+- **Changing HTML:** Updated tags or classes can break selectors.
+- **Dynamic content:** JavaScript may load data after the initial request.
+- **Missing data:** Pages may contain incomplete information.
+- **Reproducibility:** Websites can change or become unavailable.
+
+## Scrape responsibly
+
+- **Check site policies.** Read the site's terms of use before scraping.
+- **Follow [`robots.txt`][robots].** It tells crawlers which paths to
+  avoid. It does not grant permission to scrape.
+- **Limit requests.** Pause between pages and skip repeat visits.
+- **Respect privacy.** Do not collect or expose sensitive personal data.
+- **Prefer APIs.** Use an official API when it provides the data you need.
+
+**Just because data are visible does not mean we should collect them.**
+
+[robots]: https://www.rfc-editor.org/rfc/rfc9309.html#section-1
+
+
+## Three things to remember
+
+1. **Web scraping turns webpage content into structured data.**
+   Python can retrieve HTML and extract useful information.
+
+2. **Structured data can be analyzed with familiar tools.**
+   We used pandas and Matplotlib to explore book prices.
+
+3. **Scraped data are not automatically reliable.**
+   Websites change, and extracted values may be incomplete.
+
+**A successful request does not guarantee good data.**
+
+## References
+
+::: {#refs}
+:::
+
+## AI Use Disclosure
+
+ChatGPT was used to assist with research and organization,
+troubleshooting rendering issues,
+and a final review of the slides for clarity.
